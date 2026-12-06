@@ -1,0 +1,6 @@
+.git
+**/__pycache__
+.pytest_cache
+.ruff_cache
+riskgate_venv
+vantrace-mock-scoring-model

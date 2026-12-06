@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+riskgate_venv/
+.pytest_cache/
+.ruff_cache/
+celerybeat-schedule*
+monitoring/migrations/*
+!monitoring/migrations/__init__.py
+.env
+.idea/

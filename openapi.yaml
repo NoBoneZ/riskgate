@@ -1,0 +1,510 @@
+openapi: 3.0.3
+info:
+  title: Vantrace transaction monitoring API
+  version: 1.0.0
+  description: 'Scores payments for fraud and AML risk. Every endpoint except sandbox
+    key creation needs `Authorization: Bearer <api key>`.'
+paths:
+  /v1/blocklist:
+    get:
+      operationId: v1_blocklist_list
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      tags:
+      - v1
+      security:
+      - ApiKey: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedBlocklistEntryList'
+          description: ''
+    post:
+      operationId: v1_blocklist_create
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BlocklistEntry'
+        required: true
+      security:
+      - ApiKey: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlocklistEntry'
+          description: ''
+  /v1/blocklist/{account_number}:
+    delete:
+      operationId: v1_blocklist_destroy
+      parameters:
+      - in: path
+        name: account_number
+        schema:
+          type: string
+        required: true
+      tags:
+      - v1
+      security:
+      - ApiKey: []
+      responses:
+        '204':
+          description: No response body
+  /v1/rules:
+    get:
+      operationId: v1_rules_list
+      tags:
+      - v1
+      security:
+      - ApiKey: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Rule'
+          description: ''
+  /v1/rules/{code}:
+    patch:
+      operationId: v1_rules_partial_update
+      parameters:
+      - in: path
+        name: code
+        schema:
+          type: string
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedRule'
+      security:
+      - ApiKey: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rule'
+          description: ''
+  /v1/sandbox/keys:
+    post:
+      operationId: v1_sandbox_keys_create
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SandboxKeyRequest'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxKey'
+          description: ''
+        '400':
+          description: Invalid fields
+  /v1/transactions:
+    post:
+      operationId: v1_transactions_create
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Unique per payment, 1 to 255 characters. A retry with the same
+          key and body returns the original transaction.
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransactionCreate'
+        required: true
+      security:
+      - ApiKey: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transaction'
+          description: ''
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transaction'
+          description: Replay of an earlier key
+        '400':
+          description: Missing Idempotency-Key or invalid fields
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: ''
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Key reused with a different body
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: ''
+  /v1/transactions/{id}:
+    get:
+      operationId: v1_transactions_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - ApiKey: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transaction'
+          description: ''
+  /v1/usage:
+    get:
+      operationId: v1_usage_retrieve
+      tags:
+      - v1
+      security:
+      - ApiKey: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Usage'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: ''
+components:
+  schemas:
+    BlocklistEntry:
+      type: object
+      properties:
+        account_number:
+          type: string
+          pattern: ^\d{10}$
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - account_number
+      - created_at
+    CurrencyEnum:
+      enum:
+      - NGN
+      type: string
+      description: '* `NGN` - NGN'
+    DecisionBasisEnum:
+      enum:
+      - rules
+      - rules_and_model
+      type: string
+      description: |-
+        * `rules` - rules
+        * `rules_and_model` - rules_and_model
+    DecisionEnum:
+      enum:
+      - approve
+      - review
+      - decline
+      type: string
+      description: |-
+        * `approve` - Approve
+        * `review` - Review
+        * `decline` - Decline
+    Error:
+      type: object
+      properties:
+        detail:
+          type: string
+      required:
+      - detail
+    ModelStatusEnum:
+      enum:
+      - pending
+      - scored
+      - unavailable
+      type: string
+      description: |-
+        * `pending` - Pending
+        * `scored` - Scored
+        * `unavailable` - Unavailable
+    NullEnum:
+      enum:
+      - null
+    PaginatedBlocklistEntryList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/BlocklistEntry'
+    PatchedRule:
+      type: object
+      properties:
+        code:
+          allOf:
+          - $ref: '#/components/schemas/RuleCodeEnum'
+          readOnly: true
+        enabled:
+          type: boolean
+        action:
+          $ref: '#/components/schemas/RuleActionEnum'
+        params: {}
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+    PlanEnum:
+      enum:
+      - starter
+      - growth
+      type: string
+      description: |-
+        * `starter` - Starter
+        * `growth` - Growth
+    Rule:
+      type: object
+      properties:
+        code:
+          allOf:
+          - $ref: '#/components/schemas/RuleCodeEnum'
+          readOnly: true
+        enabled:
+          type: boolean
+        action:
+          $ref: '#/components/schemas/RuleActionEnum'
+        params: {}
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - action
+      - code
+      - updated_at
+    RuleActionEnum:
+      enum:
+      - review
+      - decline
+      type: string
+      description: |-
+        * `review` - review
+        * `decline` - decline
+    RuleCodeEnum:
+      enum:
+      - amount_over
+      - sender_velocity
+      - blocklisted_receiver
+      type: string
+      description: |-
+        * `amount_over` - Amount Over
+        * `sender_velocity` - Sender Velocity
+        * `blocklisted_receiver` - Blocklisted Receiver
+    RuleHit:
+      type: object
+      properties:
+        rule_code:
+          $ref: '#/components/schemas/RuleCodeEnum'
+        action:
+          $ref: '#/components/schemas/DecisionEnum'
+        params: {}
+      required:
+      - action
+      - params
+      - rule_code
+    SandboxKey:
+      type: object
+      properties:
+        partner_id:
+          type: integer
+        plan:
+          $ref: '#/components/schemas/PlanEnum'
+        api_key:
+          type: string
+          description: 'Shown once. Send it as `Authorization: Bearer <key>`.'
+        webhook_secret:
+          type: string
+          description: Shown once. Verifies webhook signatures.
+      required:
+      - api_key
+      - partner_id
+      - plan
+      - webhook_secret
+    SandboxKeyRequest:
+      type: object
+      properties:
+        partner_name:
+          type: string
+          maxLength: 200
+        plan:
+          $ref: '#/components/schemas/PlanEnum'
+        webhook_url:
+          type: string
+          format: uri
+      required:
+      - partner_name
+      - plan
+      - webhook_url
+    Transaction:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        decision:
+          allOf:
+          - $ref: '#/components/schemas/DecisionEnum'
+          readOnly: true
+        decision_basis:
+          allOf:
+          - $ref: '#/components/schemas/DecisionBasisEnum'
+          readOnly: true
+        rules_decision:
+          $ref: '#/components/schemas/DecisionEnum'
+        rule_hits:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleHit'
+          readOnly: true
+        model_status:
+          $ref: '#/components/schemas/ModelStatusEnum'
+        model_score:
+          type: number
+          format: double
+          nullable: true
+        model_decision:
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/DecisionEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        model_version:
+          type: string
+          nullable: true
+          maxLength: 32
+        amount:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,16}(?:\.\d{0,2})?$
+        currency:
+          type: string
+          maxLength: 3
+        sender_account:
+          type: string
+          maxLength: 10
+        receiver_account:
+          type: string
+          maxLength: 10
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - amount
+      - created_at
+      - currency
+      - decision
+      - decision_basis
+      - id
+      - receiver_account
+      - rule_hits
+      - rules_decision
+      - sender_account
+    TransactionCreate:
+      type: object
+      properties:
+        amount:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,16}(?:\.\d{0,2})?$
+        currency:
+          $ref: '#/components/schemas/CurrencyEnum'
+        sender_account:
+          type: string
+          pattern: ^\d{10}$
+        receiver_account:
+          type: string
+          pattern: ^\d{10}$
+      required:
+      - amount
+      - currency
+      - receiver_account
+      - sender_account
+    Usage:
+      type: object
+      properties:
+        month:
+          type: string
+          description: Calendar month in Lagos time, as YYYY-MM.
+        plan:
+          $ref: '#/components/schemas/PlanEnum'
+        transactions_scored:
+          type: integer
+      required:
+      - month
+      - plan
+      - transactions_scored
+  securitySchemes:
+    ApiKey:
+      type: http
+      scheme: bearer

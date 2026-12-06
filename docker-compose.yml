@@ -1,0 +1,104 @@
+x-app: &app
+  build: .
+  environment: &app-env
+    DJANGO_SECRET_KEY: sandbox-only-not-a-secret
+    DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,api
+    POSTGRES_HOST: db
+    POSTGRES_DB: vantrace
+    POSTGRES_USER: vantrace
+    POSTGRES_PASSWORD: vantrace
+    REDIS_URL: redis://redis:6379/0
+    SCORING_MODEL_URL: http://scoring-model:8001
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: vantrace
+      POSTGRES_USER: vantrace
+      POSTGRES_PASSWORD: vantrace
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vantrace -d vantrace"]
+      interval: 2s
+      retries: 30
+    ports:
+        - "5433:5432"
+
+  redis:
+    image: redis:8-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+
+  scoring-model:
+    build: ./vantrace-mock-scoring-model
+    ports:
+      - "8001:8001"
+
+  api:
+    <<: *app
+    command: sh -c "python manage.py migrate --noinput && exec gunicorn riskgate.wsgi"
+    ports:
+      - "8010:8010"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      scoring-model:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8010/health')"]
+      interval: 3s
+      retries: 20
+
+  # wait for the api so migrations have run
+  worker:
+    <<: *app
+    command: celery -A riskgate worker --loglevel=info
+    depends_on:
+      api:
+        condition: service_healthy
+
+  beat:
+    <<: *app
+    command: celery -A riskgate beat --loglevel=info --schedule /tmp/celerybeat-schedule
+    depends_on:
+      api:
+        condition: service_healthy
+
+  tests:
+    <<: *app
+    build:
+      context: .
+      args:
+        REQUIREMENTS: requirements-dev.txt
+    environment:
+      <<: *app-env
+      # tests flush redis, keep them off the broker's db
+      REDIS_URL: redis://redis:6379/1
+    command: sh -c "ruff format --check --no-cache . && ruff check --no-cache . && pytest -p no:cacheprovider"
+    profiles: ["test"]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # demo partner, use webhook_url http://partner.test:9000/
+  # (needs the dot, URLField wants a TLD)
+  webhook-receiver:
+    image: python:3.13-slim
+    command: python -u /scripts/webhook_receiver.py
+    volumes:
+      - ./scripts:/scripts:ro
+    networks:
+      default:
+        aliases:
+          - partner.test
+
+volumes:
+  pgdata:
