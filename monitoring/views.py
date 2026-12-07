@@ -10,7 +10,6 @@ from kombu.exceptions import OperationalError
 from rest_framework import generics, status
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
-from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from base.constants import DEFAULT_RULES
@@ -29,6 +28,7 @@ from monitoring.serializers import (
     UsageSerializer,
 )
 from monitoring.tasks import score_transaction
+from monitoring.throttling import SandboxKeyThrottle
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ def health(request):
 class SandboxKeyView(APIView):
     authentication_classes = []
     permission_classes = []
-    throttle_classes = [AnonRateThrottle]
+    throttle_classes = [SandboxKeyThrottle]
 
     @extend_schema(
         request=SandboxKeyRequestSerializer,

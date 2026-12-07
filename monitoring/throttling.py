@@ -3,7 +3,7 @@ import time
 
 import redis
 from django.conf import settings
-from rest_framework.throttling import BaseThrottle
+from rest_framework.throttling import AnonRateThrottle, BaseThrottle
 
 from base.constants import PLAN_REQUESTS_PER_MINUTE
 
@@ -31,3 +31,13 @@ class PlanRateThrottle(BaseThrottle):
 
     def wait(self):
         return self.seconds_left
+
+
+class SandboxKeyThrottle(AnonRateThrottle):
+    # per-IP limit on key creation; like scoring, fail open if redis is down
+    def allow_request(self, request, view):
+        try:
+            return super().allow_request(request, view)
+        except redis.RedisError:
+            logger.warning("Key creation throttle unavailable, allowing the request")
+            return True

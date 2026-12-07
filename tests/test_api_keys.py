@@ -67,3 +67,17 @@ def test_key_creation_is_throttled_per_client_ip(anon_client):
 
     assert statuses[:10] == [201] * 10
     assert statuses[10] == 429
+
+
+@pytest.mark.django_db
+def test_key_creation_works_when_redis_is_down(anon_client, settings, caplog):
+    settings.CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": "redis://127.0.0.1:1/0",
+        }
+    }
+    payload = {"partner_name": "Acme", "plan": "starter", "webhook_url": "https://a.example"}
+
+    assert anon_client.post("/v1/sandbox/keys", payload, format="json").status_code == 201
+    assert "Key creation throttle unavailable" in caplog.text

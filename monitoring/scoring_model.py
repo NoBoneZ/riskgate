@@ -30,10 +30,9 @@ def predict(txn, timeout):
         )
     except (requests.Timeout, requests.ConnectionError) as exc:
         raise ModelUnavailable(type(exc).__name__) from exc
-    if response.status_code >= 500:
+    # a 4xx is probably our bug, but the payment is already saved, so treat it like a 5xx
+    if not response.ok:
         raise ModelUnavailable(f"HTTP {response.status_code}")
-
-    response.raise_for_status()
 
     try:
         prediction = PredictionSerializer(data=response.json())

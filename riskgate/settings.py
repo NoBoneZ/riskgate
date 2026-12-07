@@ -1,8 +1,4 @@
-from pathlib import Path
-
 from decouple import Csv, config
-
-BASE_DIR = Path(__file__).resolve().parent.parent
 
 # no sessions or signed cookies, so a dev default is fine
 SECRET_KEY = config("DJANGO_SECRET_KEY", default="insecure-local-only")
@@ -90,7 +86,7 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_CLASSES": ["monitoring.throttling.PlanRateThrottle"],
 }
 
-SCORING_MODEL_URL = config("SCORING_MODEL_URL", default="http://localhost:8221")
+SCORING_MODEL_URL = config("SCORING_MODEL_URL", default="http://localhost:8001")
 
 
 TEMPLATES = [

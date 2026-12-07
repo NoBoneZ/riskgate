@@ -4,38 +4,34 @@ A Django REST Framework service that scores payments for fraud and AML risk on b
 
 ## Run it
 
-`docker compose up --build` starts Postgres, Redis, the unmodified mock model, the API on port 8010, a Celery worker, Celery beat and a demo webhook receiver. Then run `./scripts/smoke.sh` to create a key, score a payment, replay it, change a rule, block a receiver and read usage. Webhooks show up in `docker compose logs -f webhook-receiver`. The OpenAPI spec is `openapi.yaml`, also served with Swagger UI at http://localhost:8010/api/docs. Tests and lint run with `docker compose --profile test run --rm --build tests`.
+`docker compose up --build` starts Postgres, Redis, the unmodified mock model, the API on port 8010, a Celery worker and beat, and a demo webhook receiver. `./scripts/smoke.sh` walks through key creation, scoring, replay, a rule change, the blocklist and usage; webhooks show in `docker compose logs -f webhook-receiver`. Spec: `openapi.yaml`, or Swagger UI at http://localhost:8010/api/docs. Tests and lint: `docker compose --profile test run --rm --build tests`.
 
-A partner verifies a webhook by recomputing `HMAC-SHA256(secret, t + "." + raw body)` from the `Vantrace-Signature: t=...,v1=...` header, comparing with `hmac.compare_digest`, and rejecting timestamps older than five minutes. `Vantrace-Event-Id` stays the same across retries, so receivers can drop duplicates.
+Partners verify webhooks by recomputing `HMAC-SHA256(secret, t + "." + raw body)` from `Vantrace-Signature: t=...,v1=...` and rejecting timestamps older than 5 minutes. `Vantrace-Event-Id` is stable across retries for dedup.
 
 ## Decisions and trade-offs
 
-**The 150 ms answer comes from rules; the model is a bonus.** The mock never answers in under 100 ms, so only about 1 call in 15 fits the budget. The API runs the rules, then calls the model with whatever is left of 150 ms minus a 25 ms reserve. If the model answers, the final decision is the stricter of the two (approve, review, decline in that order), so the model can tighten a decision but never loosen one. If not, the rules decide alone and `model_status` is `pending`; a Celery task asks again with a 5 s timeout, retrying after 1, 2, 4 and 8 s, then marks it `unavailable`. The partner gets the settled result as a `transaction.scored` webhook. Measured over 200 requests against the real mock in Docker: median 133 ms, slowest 140 ms, about 6% scored inline.
-
-**When the model cannot answer, the API fails open.** A payment no rule flags is approved. Sending 90% of traffic to review because a model is slow would stop partners' businesses, and the amount and blocklist rules still apply in real time. The cost is real: a fraudulent payment under ₦5M to an unlisted receiver gets through, and Nigerian instant transfers cannot be pulled back. Failing closed is a one-line change in `monitoring/decisions.py`.
-
-**Rules are code, their settings are data.** Each rule type is a small function; each partner's thresholds, on/off switches and actions are rows changed through `PATCH /v1/rules/{code}`. Every fired rule stores a copy of the settings it ran with, so an old decision still explains itself after the rule changes. A new kind of rule needs code.
-
-**Idempotency is a unique constraint.** `(api_key, idempotency_key)` is unique in Postgres. A replay with the same body returns the stored transaction as it is now (200, `Idempotent-Replayed: true`); a different body is 422. Two identical requests at once still produce one row, because the second insert waits for the first. Requests that fail validation are not stored, so the key can be reused.
-
-**Velocity is serialised per sender.** A Postgres advisory lock per partner and sender stops two simultaneous payments from both counting the same earlier ones.
-
-**Rate limits use a fixed one-minute window in Redis.** One `INCR` per request cannot race, unlike DRF's built-in throttles. It allows up to twice the limit across a minute boundary. If Redis is down the limiter lets requests through rather than take scoring down with it.
-
-**Webhooks go through an outbox.** The event row is written in the same database transaction as the final decision and queued after commit. Retries back off from 30 s to 6 h, eight attempts over about 11 hours, with the schedule kept in Postgres and dispatched by beat, because long Celery countdowns on Redis can be delivered twice. Delivery is at least once.
-
-**Usage counts rows.** `GET /v1/usage` counts the key's transactions this month, so it cannot drift from what was scored. Replays and rejected requests are not billed.
-
-**Sync views.** DRF has no native async views, and 16 Gunicorn threads carry 600 requests a minute with room to spare.
+- **Rules answer, the model is extra.** The rules run first, then the model gets whatever is left of 150 ms (minus 25 ms reserve); if it answers, the stricter decision wins, so it can tighten but never loosen. If not, the rules decide, `model_status` is `pending`, and a Celery task retries the model (1, 2, 4, 8 s) and sends the settled result as a `transaction.scored` webhook (measured in Docker: median 133 ms, max 140 ms, ~6% scored inline).
+- **Fail open.** With no model answer, a payment no rule flags is approved, because sending most traffic to review would stall partners. The cost is fraud under ₦5M to an unlisted receiver getting through; failing closed is one line in `monitoring/decisions.py`.
+- **Rule settings are data.** Thresholds, switches and actions are per-partner rows changed with `PATCH /v1/rules/{code}`. Each fired rule stores the settings it ran with, so old decisions stay explainable; a new kind of rule needs code.
+- **Idempotency is a unique constraint** on `(api_key, idempotency_key)`. A same-body replay returns the stored transaction (200, `Idempotent-Replayed: true`), a different body is 422, and concurrent duplicates still make one row.
+- **Velocity** takes a Postgres advisory lock per partner and sender, so two simultaneous payments can't both miss each other.
+- **Rate limits** are a fixed one-minute window with one Redis `INCR`, which can let up to 2x through across a minute boundary. If Redis is down, scoring and key creation fail open.
+- **Webhooks go through an outbox** written in the same transaction as the decision, retried from 30 s to 6 h (8 attempts) on a schedule kept in Postgres. Delivery holds a row lock during the HTTP call so two workers can't send the same event; the cost is a DB connection per slow partner.
+- **Usage counts rows** for the key this month, so it can't drift from what was scored; replays and rejected requests aren't billed.
+- **Model errors**: any non-2xx, timeout or malformed answer counts as "no answer". The timeout is per connect/read step rather than a total deadline, fine for this mock but not for a model that trickles bytes.
 
 ## Assumptions
 
-Sandbox key creation is open, limited to 10 a minute per IP, because the brief lets a partner create its own key. Amounts are naira and only NGN is accepted. Account numbers are 10-digit NUBANs. Velocity counts all of a partner's payments from the sender, declined ones included. The billing month runs on Lagos time. Rules and blocklists belong to the partner, not to a key. Migrations are not committed, so parallel model changes do not conflict; the Docker image runs `makemigrations` at build time, and a local checkout runs it before `migrate`.
+Sandbox key creation is open, limited to 10 a minute per IP, because the brief lets a partner create its own key. Amounts are naira and only NGN is accepted. Account numbers are 10-digit NUBANs. Velocity counts all of a partner's payments from the sender, declined ones included. The billing month runs on Lagos time. Rules and blocklists belong to the partner, not to a key.
 
 ## With more time
 
-A token bucket rate limiter and `RateLimit` headers; a circuit breaker so a Redis outage costs one timeout rather than one per request (today such requests take 135 to 210 ms); a shadow mode for rules and storing rules that ran but did not fire; SSRF checks and HTTPS-only webhook URLs; secret rotation; a redeliver endpoint and alerts on failed webhooks; partitioning transactions by month.
+A total deadline on the model call; a token bucket and `RateLimit` headers; a Redis circuit breaker; a shadow mode for rules and storing rules that ran but did not fire; SSRF checks and HTTPS-only webhook URLs; secret rotation; a redeliver endpoint and alerts on failed webhooks; partitioning transactions by month.
 
 ## How AI was used
 
-I used Claude to research how fraud APIs, idempotency keys and webhook signing work elsewhere, to plan the build, and to draft code and tests, which I reviewed until I could explain every line. I did not accept everything. I chose DRF over plain views and Django Ninja, and Celery over Django's Tasks framework. I turned down async views, bcrypt for API keys, DRF's built-in throttle, and retrying webhooks with long Celery countdowns, for the reasons above. Measuring the running stack, rather than trusting the tests, found two problems the drafts missed: the first broker publish in each process cost about 100 ms, and with Redis down each request spent 6 s reconnecting.
+I used Claude to research idempotency and webhook signing, draft most of the code and tests, and check the finished repo against the brief in Docker. I read everything before keeping it.
+
+I turned down async views (DRF has no native support, and sync threads are enough here), bcrypt for API keys (a SHA-256 lookup is enough for random keys), DRF's built-in throttle (it can race), and long Celery countdowns for webhook retries (they can be delivered twice on Redis).
+
+Timing the running stack, not the tests, showed the first Celery publish per worker cost ~100 ms and a Redis outage hung each request for 6 s. A review afterwards found a model 4xx turning into a 500 and my `.env` ending up in the image. I had also kept migrations out of git to avoid merge conflicts; the review talked me out of that.

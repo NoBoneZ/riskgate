@@ -11,9 +11,6 @@ RUN pip install --no-cache-dir -r ${REQUIREMENTS}
 
 COPY . .
 
-# migrations aren't committed, see README
-RUN python manage.py makemigrations monitoring --noinput
-
 RUN useradd --create-home app
 USER app
 

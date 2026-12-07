@@ -42,8 +42,9 @@ def test_model_can_make_a_rule_decision_stricter(client, http):
 
 
 @pytest.mark.django_db
-def test_model_500_falls_back_to_rules_and_stays_pending(client, http):
-    http.post(MODEL_URL, status=500, json={"error": "model_internal_error"})
+@pytest.mark.parametrize("status", [500, 400])
+def test_model_error_falls_back_to_rules_and_stays_pending(client, http, status):
+    http.post(MODEL_URL, status=status, json={"error": "nope"})
 
     response = post_payment(client, "key-1")
 
