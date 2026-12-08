@@ -66,7 +66,6 @@ class BlocklistEntrySerializer(serializers.ModelSerializer):
 
 class TransactionCreateSerializer(serializers.Serializer):
     amount = serializers.DecimalField(max_digits=18, decimal_places=2, min_value=Decimal("0.01"))
-    # thresholds are naira, no FX for now
     currency = serializers.ChoiceField(choices=["NGN"])
     sender_account = serializers.RegexField(ACCOUNT_NUMBER)
     receiver_account = serializers.RegexField(ACCOUNT_NUMBER)
