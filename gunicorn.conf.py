@@ -13,8 +13,6 @@ def post_worker_init(worker):
     # warm up celery here, otherwise the first .delay() per worker eats ~100ms of the budget
     from riskgate.celery import app
 
-    app.finalize(auto=True)
-    app.backend  # noqa: B018 - loaded on first access
     try:
         with app.producer_pool.acquire(block=True) as producer:
             producer.connection.ensure_connection(max_retries=1)

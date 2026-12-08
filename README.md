@@ -31,4 +31,6 @@ A total deadline on the model call; a token bucket and `RateLimit` headers; a Re
 
 ## How AI was used
 
-I used Claude for research, first drafts of the code and tests, and a final check in Docker. I read everything before keeping it.
+I used Claude for research, first drafts of the code and tests, and a final check in Docker. I read everything before keeping it, and the full log is in `notes/ai-usage.md`.
+
+I turned down async views (DRF has no native support, and sync threads are enough here), bcrypt for API keys (a SHA-256 lookup is enough for long random keys), DRF's built-in throttle (it can race), and long Celery countdowns for webhook retries (Redis can deliver them twice). I had kept migrations out of git to avoid merge conflicts; a review showed a model change breaking in Docker, so I committed them.
