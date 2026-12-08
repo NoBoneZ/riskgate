@@ -31,4 +31,4 @@ A total deadline on the model call; a token bucket and `RateLimit` headers; a Re
 
 ## How AI was used
 
-I used Claude for research, first drafts of the code and tests, and a final check in Docker, and read everything before keeping it; what I turned down and what it missed is in [notes/ai-usage.md](notes/ai-usage.md).
+I used Claude for research, first drafts of the code and tests, and a final check in Docker. I read everything before keeping it.
